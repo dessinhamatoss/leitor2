@@ -1,0 +1,97 @@
+ html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Olho Amigo Pro - Detector de Orientação</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; }
+        #video { width: 100%; height: 50%; object-fit: cover; border-bottom: 6px solid #ffcc00; }
+        .controls { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 20px; }
+        .btn-principal { width: 100%; height: 120px; background: #ffcc00; color: #000; border: none; border-radius: 25px; font-size: 2.2rem; font-weight: bold; }
+        #status { font-size: 1.3rem; text-align: center; color: #ffcc00; margin-bottom: 15px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <video id="video" autoplay playsinline></video>
+    <div class="controls">
+        <div id="status">Aguardando...</div>
+        <button class="btn-principal" onclick="processarLeitura()">LER DOCUMENTO</button>
+    </div>
+    <canvas id="canvas" style="display:none;"></canvas>
+
+    <script>
+        const video = document.getElementById('video');
+        const statusTxt = document.getElementById('status');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        function falar(texto) {
+            window.speechSynthesis.cancel();
+            const msg = new SpeechSynthesisUtterance(texto);
+            msg.lang = 'pt-BR';
+            window.speechSynthesis.speak(msg);
+            statusTxt.innerText = texto;
+        }
+
+        async function iniciar() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "environment", width: { ideal: 1920 } } 
+                });
+                video.srcObject = stream;
+                falar("Sistema pronto. Toque para ler.");
+            } catch (e) { falar("Erro na câmera."); }
+        }
+
+        function prepararImagem() {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const data = imageData.data;
+            for (let i = 0; i < data.length; i += 4) {
+                const brilho = (data[i] + data[i + 1] + data[i + 2]) / 3;
+                const v = (brilho < 125) ? 0 : 255;
+                data[i] = data[i+1] = data[i+2] = v;
+            }
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        async function processarLeitura() {
+            falar("Analisando documento...");
+            setTimeout(async () => {
+                prepararImagem();
+                const dataUrl = canvas.toDataURL('image/png');
+
+                // Executa o Tesseract com parâmetros de confiança
+                const worker = await Tesseract.createWorker('por');
+                const { data } = await worker.recognize(dataUrl);
+                
+                // --- LÓGICA DE VALIDAÇÃO ---
+                // 1. Confidence: O Tesseract dá uma nota de 0 a 100 para a certeza da leitura
+                const confiancaMedia = data.confidence;
+                let textoFinal = data.text.trim();
+
+                // 2. Filtro de lixo
+                textoFinal = textoFinal.replace(/[^a-zA-Z0-9áàâãéèêíïóôõúûçÁÀÂÃÉÈÊÍÏÓÔÕÚÛÇ.,\s]/g, '');
+
+                if (confiancaMedia < 40 && textoFinal.length > 5) {
+                    // Se a confiança for baixa mas tem texto, provavelmente está invertido
+                    falar("Não estou conseguindo entender. Verifique se o papel está de ponta-cabeça ou se há sombras.");
+                } else if (textoFinal.length <= 3) {
+                    falar("Não detectei nenhum texto em português. Tente reposicionar.");
+                } else {
+                    falar("O texto diz: " + textoFinal);
+                }
+
+                await worker.terminate();
+            }, 800);
+        }
+
+        window.onload = iniciar;
+    </script>
+</body>
+</html>
